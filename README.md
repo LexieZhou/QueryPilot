@@ -98,7 +98,28 @@ The script saves `length_summary.json` and per-example lengths keyed by `example
 
 These measurements use Qwen3-1.7B and split seed 42. A shared limit of 2,048 covers both splits. To run the native template test offline, set `QWEN_TOKENIZER` to a local tokenizer directory and run `python -m pytest tests/test_prompts.py`.
 
-### Score linker predictions
+### Run the schema linker
+
+After preparing Spider, use the [inference script](scripts/infer_linker.py) with an empty output directory. The first command checks the pipeline on the first ten validation questions. The second runs the full S0 baseline on a CUDA GPU with bfloat16 support.
+
+```bash
+python scripts/infer_linker.py --model Qwen/Qwen3-0.6B --limit 10 --batch-size 2 \
+    --output-dir outputs/s0-smoke
+python scripts/infer_linker.py --device cuda --output-dir outputs/s0
+```
+
+The [default settings](configs/eval/linker.yaml) use Qwen3-1.7B, greedy decoding, batches of eight and up to 128 generated tokens. The script checks that each prompt plus the generation budget fits in 2,048 tokens. For S1, install PEFT and pass `--adapter path/to/checkpoint` with a new output directory. Keep the base model and validation split fixed.
+
+| File | Contents |
+| --- | --- |
+| `predictions.jsonl` | Raw responses, example IDs, prompt and generated token counts, stop reasons and batch timings |
+| `run.json` | Model settings, device, input checksums, token totals and elapsed inference time |
+| `scores.jsonl` | Per-question diagnostics and validated selections |
+| `summary.json` | Aggregate metrics for the requested examples only |
+
+Generated token counts include the first EOS and exclude padding. Each row records its batch's latency, so count it once per batch. The run timer includes prompt building, generation, decoding and prediction writes. It excludes model loading and scoring.
+
+### Score existing linker predictions
 
 Save one JSON object per line with the prepared example ID and the raw model response as a string. For example, a line in `outputs/s0/predictions.jsonl` could look like this.
 
@@ -108,15 +129,15 @@ Save one JSON object per line with the prepared example ID and the raw model res
 
 ```bash
 python scripts/evaluate.py --predictions outputs/s0/predictions.jsonl \
-    --output-dir outputs/s0 --tokenizer Qwen/Qwen3-0.6B
+    --output-dir outputs/s0 --tokenizer Qwen/Qwen3-1.7B
 ```
 
 The [evaluator](src/sqlagent/evaluate.py) defaults to `data/processed/spider_val.jsonl`. Pass `--examples` for another split. It writes diagnostics and cleaned selections to `scores.jsonl` and aggregate metrics to `summary.json`.
 
-- Missing or malformed predictions score zero. Valid JSON must map unique table names to arrays of strings. Duplicate or unexpected example IDs stop the run.
-- Table and column precision, recall and F1 are averaged per question. Two empty sets match for a valid prediction. Columns are identified by table and name. Unknown identifiers reduce precision and are removed from the downstream selection. The hallucination rate is the fraction of all questions with at least one unknown identifier.
+- Missing or malformed predictions score zero. Valid JSON must map unique table names to arrays of strings. Markdown code fences invalidate a response. Duplicate or unexpected example IDs stop the run.
+- Table and column precision, recall and F1 are averaged per question. Two empty column sets match only if the tables match. Columns are identified by table and name. Unknown identifiers reduce precision and are removed from the downstream selection. The hallucination rate is the fraction of all questions with at least one unknown identifier.
 - Join-key recall averages the fraction of gold key columns recovered per question, only for questions with annotated keys.
-- With `--tokenizer`, compression averages `1 - selected_tokens / full_tokens` per question using compact S1 schema text. Empty fallback selections save all schema tokens, so read this metric alongside validity and recall. Prompt overhead and the table directory are excluded. Omit the flag to score without Transformers.
+- With `--tokenizer`, compression averages `1 - selected_tokens / full_tokens` over valid responses using compact S1 schema text. Check `compression_examples` for the denominator. Prompt overhead and the table directory are excluded. Omit the flag to score without Transformers.
 
 ## What we will measure
 
