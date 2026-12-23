@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from statistics import fmean
 
 from sqlagent.schema import Schema, Table, serialize_s1
@@ -180,4 +181,42 @@ def summarize(scores: Iterable[dict]) -> dict:
         )
         for key in ("full_schema_tokens", "selected_schema_tokens"):
             summary[key] = sum(r[key] for r in measured)
+    return summary
+
+
+def read_index(path: Path) -> dict:
+    rows = {}
+    with path.open(encoding="utf-8") as f:
+        for line_no, line in enumerate(f, 1):
+            row = json.loads(line)
+            key = row["example_id"]
+            if key in rows:
+                raise ValueError(f"{path}:{line_no} duplicate example_id {key}")
+            rows[key] = row
+    return rows
+
+
+def score_predictions(examples: dict, predictions: dict, schemas: dict[str, Schema],
+                      output_dir: Path, tokenizer_name: str | None = None,
+                      count_tokens: Callable[[str], int] | None = None) -> dict:
+    """Score the requested examples in input order, including any missing responses."""
+    if extra := predictions.keys() - examples.keys():
+        raise ValueError(f"{len(extra)} unexpected prediction IDs, including {min(extra)}")
+    if any("join_keys" not in row for row in examples.values()):
+        raise ValueError("Missing join_keys. Rebuild examples with scripts/prepare_spider.py")
+    scores = []
+    for key, row in examples.items():
+        raw = predictions.get(key, {}).get("prediction")
+        scores.append(evaluate_example(row, raw, schemas[row["db_id"]], count_tokens=count_tokens))
+
+    summary = summarize(scores)
+    summary["tokenizer"] = tokenizer_name
+    summary["missing_predictions"] = len(examples) - len(predictions)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    with (output_dir / "scores.jsonl").open("w", encoding="utf-8") as f:
+        for score in scores:
+            f.write(json.dumps(score, ensure_ascii=False) + "\n")
+    report = json.dumps(summary, indent=2)
+    (output_dir / "summary.json").write_text(report + "\n", encoding="utf-8")
+    print(report)
     return summary

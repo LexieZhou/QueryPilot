@@ -59,7 +59,8 @@ Keep the trained linker fixed when comparing SQL policies. The SQL generator and
 - [x] Annotate [join keys](src/sqlagent/parse_sql.py) separately from all referenced columns. The default split has 2,511 training and 254 validation examples with annotated keys.
 - [x] Implement [JSON validation and per-example scoring](src/sqlagent/evaluate.py) and a [batch evaluator](scripts/evaluate.py). Check perfect, malformed and missing-key predictions on Spider validation.
 - [x] Implement [linker prompt formatting](src/sqlagent/prompts.py) and completion-only labels. Check token boundaries against Qwen3's native template and measure untruncated Spider sequences.
-- [ ] Run S0 on Spider validation with the compact prompt and save raw predictions, metrics and token counts.
+- [x] Implement [batched linker inference](scripts/infer_linker.py) and verify automatic scoring against the standalone evaluator. In a local Qwen3-0.6B smoke run, all ten responses on the first ten validation questions (`farm`) included Markdown fences and failed strict JSON validation.
+- [ ] Run S0 with Qwen3-1.7B on all 709 Spider validation questions with the compact prompt and save raw predictions, metrics and token counts.
 - [ ] Train the S1 LoRA adapter and compare it with S0 on the same questions.
 
 For “Which customers have orders totaling more than $1,000?”, a target could be
