@@ -14,6 +14,8 @@ SQLite quirks handled here:
   not an identifier. Spider's gold SQL relies on this heavily.
 
 Wildcards (`SELECT *`, `t.*`, `COUNT(*)`) link the table only, never every column.
+Join keys are the base columns compared across aliases in ON or WHERE. They are
+annotated for evaluation separately from the full set of referenced columns.
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.qualify import qualify
-from sqlglot.optimizer.scope import Scope, traverse_scope
+from sqlglot.optimizer.scope import Scope, find_all_in_scope, traverse_scope
 
 from sqlagent.schema import Schema
 
@@ -39,8 +41,10 @@ class SchemaLinks:
     tables: set[str] = field(default_factory=set)
     columns: set[str] = field(default_factory=set)  # "table.column", including unresolved ones
     unresolved: set[str] = field(default_factory=set)  # tables/columns not found in the schema
+    join_keys: set[str] = field(default_factory=set)  # resolved subset of columns
 
     def to_dict(self) -> dict:
+        """Original reference diagnostics. Join annotations are stored separately."""
         return {k: sorted(getattr(self, k)) for k in ("tables", "columns", "unresolved")}
 
 
@@ -53,7 +57,54 @@ def extract_links(sql: str, schema: Schema) -> SchemaLinks:
                 _add_table(links, source.name, schema)
         for col in scope.columns:
             _add_column(links, col, scope, schema)
+        links.join_keys.update(_join_keys(scope, schema))
+    links.join_keys.intersection_update(links.columns - links.unresolved)
     return links
+
+
+def _join_keys(scope: Scope, schema: Schema) -> set[str]:
+    """Find cross-source comparisons in ON and WHERE, including qualified USING joins."""
+    keys = set()
+    for predicate in scope.find_all(exp.Predicate):
+        if not isinstance(predicate, exp.Binary):
+            continue
+        clause = predicate.find_ancestor(exp.Join, exp.Where, exp.Query)
+        if not isinstance(clause, (exp.Join, exp.Where)):
+            continue
+        # Compare aliases before resolving base tables so self-joins count. A single-side
+        # filter inside ON (e.g. b.active = 1) contributes no join keys.
+        left = list(find_all_in_scope(predicate.left, exp.Column))
+        right = list(find_all_in_scope(predicate.right, exp.Column))
+        for a in left:
+            for b in right:
+                if not a.table or not b.table or a.table == b.table:
+                    continue
+                first = _base_key(a, scope, schema)
+                second = _base_key(b, scope, schema)
+                if first and second:
+                    keys.update((first, second))
+    return keys
+
+
+def _base_key(col: exp.Column, scope: Scope, schema: Schema) -> str | None:
+    """Follow direct projections through derived tables and CTEs, never guess computed keys."""
+    seen = set()
+    while scope not in seen:
+        seen.add(scope)
+        source = _find_source(scope, col.table)
+        if isinstance(source, exp.Table):
+            table = schema.table(source.name)
+            if table and (column := table.column(col.name)):
+                return f"{table.name}.{column.name}"
+            return None
+        if not isinstance(source, Scope) or not isinstance(source.expression, exp.Select):
+            return None
+        projections = [p for p in source.expression.selects if p.alias_or_name == col.name]
+        if len(projections) != 1 or not isinstance(projections[0].unalias(), exp.Column):
+            return None
+        col = projections[0].unalias()
+        scope = source
+    return None
 
 
 def _parse_and_qualify(sql: str, schema: Schema) -> exp.Expression:

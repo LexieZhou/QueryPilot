@@ -80,6 +80,11 @@ def test_labels_and_exclusions(raw):
     assert by_id["spider:train_spider:0"]["schema_links"] == {
         "People": ["ID", "Name"], "Orders": ["Person_ID"]
     }
+    assert by_id["spider:train_spider:0"]["join_keys"] == {
+        "People": ["ID"], "Orders": ["Person_ID"]
+    }
+    assert sum(manifest["with_join_keys"].values()) == 1
+    assert by_id["spider:train_spider:1"]["join_keys"] == {}
     assert by_id["spider:train_spider:1"]["schema_links"] == {"People": []}
     assert by_id["spider:train_spider:3"]["schema_links"] == {"Orders": []}
     unresolved, invalid = read_rows(out / "spider_excluded.jsonl")
@@ -138,10 +143,13 @@ def test_spider_source_coverage(tmp_path):
         rows = read_rows(tmp_path / f"spider_{name}.jsonl")
         if name != "excluded":
             assert len(rows) == manifest["kept"][name] > 0
+            assert sum(bool(row["join_keys"]) for row in rows) == manifest["with_join_keys"][name] > 0
         for row in rows:
             if name != "excluded":
                 assert row["split"] == name
                 assert row["schema_links"]
+                for table, keys in row["join_keys"].items():
+                    assert keys and set(keys) <= set(row["schema_links"][table])
                 assert not Path(row["db_path"]).is_absolute()
             index = int(row["example_id"].split(":")[-1])
             assert index not in seen

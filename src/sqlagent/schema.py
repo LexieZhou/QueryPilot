@@ -159,28 +159,41 @@ def load_spider_tables(path: str | Path) -> dict[str, Schema]:
 # ---------------------------------------------------------------- serializers
 
 
-def serialize_s1(schema: Schema) -> str:
-    """S1: one line per table, `table(col1, col2, ...)`."""
-    return "\n".join(
-        f"{quote_ident(t.name)}({', '.join(quote_ident(c.name) for c in t.columns)})"
-        for t in schema.tables
-    )
+def _key_lines(schema: Schema) -> dict[str, list[str]]:
+    lines: dict[str, list[str]] = {}
+    for table in schema.tables:
+        if table.primary_key:
+            columns = ", ".join(quote_ident(c) for c in table.primary_key)
+            lines[_key(table.name)] = [f"PRIMARY KEY ({columns})"]
+    for fk in schema.foreign_keys:
+        ref = quote_ident(fk.ref_table)
+        if fk.ref_column:
+            ref += f"({quote_ident(fk.ref_column)})"
+        clause = f"FOREIGN KEY ({quote_ident(fk.column)}) REFERENCES {ref}"
+        lines.setdefault(_key(fk.table), []).append(clause)
+    return lines
+
+
+def serialize_s1(schema: Schema, *, include_types: bool = False, include_keys: bool = False) -> str:
+    """Compact linker format. Optional metadata keeps the same table and column layout."""
+    lines = []
+    keys = _key_lines(schema) if include_keys else {}
+    for table in schema.tables:
+        columns = [
+            f"{quote_ident(c.name)} {c.type}".rstrip() if include_types else quote_ident(c.name)
+            for c in table.columns
+        ]
+        lines.append(f"{quote_ident(table.name)}({', '.join(columns)})")
+        lines.extend(f"  {key}" for key in keys.get(_key(table.name), []))
+    return "\n".join(lines)
 
 
 def serialize_s2(schema: Schema) -> str:
     """S2: CREATE TABLE-like blocks with types, PRIMARY KEY and FOREIGN KEY lines."""
-    fks_by_table: dict[str, list[ForeignKey]] = {}
-    for fk in schema.foreign_keys:
-        fks_by_table.setdefault(_key(fk.table), []).append(fk)
-
     blocks = []
+    keys = _key_lines(schema)
     for t in schema.tables:
         lines = [f"  {quote_ident(c.name)} {c.type}".rstrip() for c in t.columns]
-        if t.primary_key:
-            lines.append(f"  PRIMARY KEY ({', '.join(quote_ident(c) for c in t.primary_key)})")
-        for fk in fks_by_table.get(_key(t.name), []):
-            ref = f"{quote_ident(fk.ref_table)}({quote_ident(fk.ref_column)})" if fk.ref_column \
-                else quote_ident(fk.ref_table)
-            lines.append(f"  FOREIGN KEY ({quote_ident(fk.column)}) REFERENCES {ref}")
+        lines.extend(f"  {key}" for key in keys.get(_key(t.name), []))
         blocks.append(f"CREATE TABLE {quote_ident(t.name)} (\n" + ",\n".join(lines) + "\n);")
     return "\n\n".join(blocks)

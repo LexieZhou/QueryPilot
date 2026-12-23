@@ -24,7 +24,8 @@ def main():
 
     print(f"Read {manifest['input_count']} Spider examples.")
     for split, dbs in manifest["db_ids"].items():
-        print(f"{split}: {len(dbs)} databases, {manifest['kept'][split]} examples")
+        print(f"{split}: {len(dbs)} databases, {manifest['kept'][split]} examples, "
+              f"{manifest['with_join_keys'][split]} with join keys")
     print(f"Excluded by reason: {manifest['excluded']}")
     print(f"Wrote JSONL and split_manifest.json to {args.output_dir}")
 
