@@ -1,4 +1,24 @@
-# S1 input settings. The limit covers the longest prepared train and validation sequences.
+# S1 shares the S0 compact prompt. These are starting settings for a single GPU.
 model_name_or_path: Qwen/Qwen3-1.7B
 variant: S1
 max_seq_length: 2048
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+training:
+  seed: 42
+  num_train_epochs: 2
+  learning_rate: 1.0e-4
+  per_device_train_batch_size: 4
+  per_device_eval_batch_size: 4
+  gradient_accumulation_steps: 4
+  gradient_checkpointing: true
+  lr_scheduler_type: linear
+  logging_steps: 10
+  eval_strategy: epoch
+  save_strategy: epoch
+  save_total_limit: 2

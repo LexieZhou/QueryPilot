@@ -61,7 +61,8 @@ Keep the trained linker fixed when comparing SQL policies. The SQL generator and
 - [x] Implement [linker prompt formatting](src/sqlagent/prompts.py) and completion-only labels. Check token boundaries against Qwen3's native template and measure untruncated Spider sequences.
 - [x] Implement [batched linker inference](scripts/infer_linker.py) and verify automatic scoring against the standalone evaluator. In a local Qwen3-0.6B smoke run, all ten responses on the first ten validation questions (`farm`) included Markdown fences and failed strict JSON validation.
 - [ ] Run S0 with Qwen3-1.7B on all 709 Spider validation questions with the compact prompt and save raw predictions, metrics and token counts.
-- [ ] Train the S1 LoRA adapter and compare it with S0 on the same questions.
+- [x] Implement [S1 LoRA training](scripts/train_linker.py), check all 6,290 training and 709 validation sequences, and reload a two-step Qwen3-0.6B adapter for a ten-question smoke run.
+- [ ] Train the Qwen3-1.7B S1 LoRA adapter and compare it with S0 on the same 709 questions.
 
 For “Which customers have orders totaling more than $1,000?”, a target could be
 
