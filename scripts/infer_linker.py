@@ -10,6 +10,7 @@ from time import perf_counter
 
 from sqlagent.evaluate import read_index, score_predictions
 from sqlagent.inference import infer_linker
+from sqlagent.linker_sft import adapter_checksums
 from sqlagent.schema import load_spider_tables
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +50,13 @@ def main():
     schemas = load_spider_tables(args.tables)
     model_name = config["model_name_or_path"]
     variant = "S1" if args.adapter else "S0"
+    adapter_sha256 = None
+    if args.adapter:
+        # Hash before loading so run.json names the exact weights behind every S1 score.
+        try:
+            adapter_sha256 = adapter_checksums(args.adapter)
+        except FileNotFoundError as exc:
+            parser.error(f"--adapter must be a local PEFT adapter directory: {exc}")
 
     import torch
     import transformers
@@ -81,7 +89,8 @@ def main():
     elapsed = perf_counter() - started
     rows = predictions.values()
     run = {
-        **config, "variant": variant, "adapter": args.adapter, "do_sample": False,
+        **config, "variant": variant, "adapter": args.adapter, "adapter_sha256": adapter_sha256,
+        "do_sample": False,
         "model_revision": getattr(model.config, "_commit_hash", None),
         "device": device, "hardware": torch.cuda.get_device_name() if device == "cuda" else platform.machine(),
         "dtype": str(dtype), "torch": torch.__version__, "transformers": transformers.__version__,

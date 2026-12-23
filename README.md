@@ -119,6 +119,38 @@ The [default settings](configs/eval/linker.yaml) use Qwen3-1.7B, greedy decoding
 
 Generated token counts include the first EOS and exclude padding. Each row records its batch's latency, so count it once per batch. The run timer includes prompt building, generation, decoding and prediction writes. It excludes model loading and scoring.
 
+### Train and evaluate the S1 adapter
+
+The [trainer](scripts/train_linker.py) uses TRL and PEFT. After installing the local requirements and preparing Spider, check both splits without loading model weights.
+
+```bash
+python scripts/train_linker.py --prepare-only --output-dir outputs/s1-check
+```
+
+The [data pipeline](src/sqlagent/linker_sft.py) checks that the splits share no database or example IDs before applying any sample limit. It rejects sequences over 2,048 tokens. Each batch is right-padded to its longest sequence. Only the compact JSON target and its EOS contribute to the loss.
+
+For a local smoke run, train on two examples and reload the exported adapter for the same ten questions as the S0 smoke run. The local check used Transformers 5.20.2, TRL 1.20.0 and PEFT 0.22.0.
+
+```bash
+python -m pip install trl peft
+python scripts/train_linker.py --model Qwen/Qwen3-0.6B --limit 2 --max-steps 2 \
+    --batch-size 1 --gradient-accumulation-steps 1 --output-dir outputs/s1-smoke-train
+python scripts/infer_linker.py --model Qwen/Qwen3-0.6B --limit 10 --batch-size 2 \
+    --adapter outputs/s1-smoke-train/adapter --output-dir outputs/s1-smoke
+```
+
+For the full experiment, run S0 above, then use the [S1 settings](configs/sft/linker.yaml) on one bfloat16-capable CUDA GPU. Start with a short pilot in a separate output directory using `--max-steps` to estimate runtime and memory.
+
+```bash
+python scripts/train_linker.py --output-dir outputs/s1-train
+python scripts/infer_linker.py --device cuda --adapter outputs/s1-train/adapter \
+    --output-dir outputs/s1
+```
+
+The defaults train a rank-16 LoRA for two epochs at a starting learning rate of `1e-4`. Each optimizer step accumulates four batches of four examples on one GPU. The trainer measures validation loss and writes a checkpoint each epoch. It exports the final adapter in `adapter/` and records settings, split checksums and metrics in `run.json`. See `trainer_state.json` for the loss history.
+
+Compare `outputs/s0/summary.json` and `outputs/s1/summary.json` on the same 709 validation questions. Check strict JSON validity alongside table and column F1, join-key recall and compression. A valid response can still select the wrong identifiers.
+
 ### Score existing linker predictions
 
 Save one JSON object per line with the prepared example ID and the raw model response as a string. For example, a line in `outputs/s0/predictions.jsonl` could look like this.
