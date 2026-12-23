@@ -111,7 +111,13 @@ def prepare_spider(
         if links.unresolved:
             excluded.append({**row, "reason": "unresolved", "links": links.to_dict()})
             continue
-        records[split].append({**row, "schema_links": _target(links, schemas[db])})
+        target = _target(links, schemas[db])
+        join_keys = {}
+        for table, columns in target.items():
+            keys = [col for col in columns if f"{table}.{col}" in links.join_keys]
+            if keys:
+                join_keys[table] = keys
+        records[split].append({**row, "schema_links": target, "join_keys": join_keys})
 
     manifest = {
         "source": "train_spider.json",
@@ -125,6 +131,9 @@ def prepare_spider(
         "db_ids": splits,
         "input_count": len(examples),
         "kept": {split: len(rows) for split, rows in records.items()},
+        "with_join_keys": {
+            split: sum(bool(row["join_keys"]) for row in rows) for split, rows in records.items()
+        },
         "excluded": dict(Counter(row["reason"] for row in excluded)),
     }
     _write_outputs(output_dir, {**records, "excluded": excluded}, manifest)

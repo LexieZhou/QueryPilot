@@ -46,7 +46,7 @@ Keep the trained linker fixed when comparing SQL policies. The SQL generator and
 
 - [x] Add the [data download script](scripts/download_data.sh) and [Qwen3 smoke test](scripts/smoke_zero_shot.py). The smoke test uses a few BIRD dev questions.
 - [x] Implement [schema loading and serialization](src/sqlagent/schema.py) from Spider-format JSON and read-only SQLite, including case-insensitive lookups, primary keys and foreign keys.
-- [x] Add [schema token statistics](scripts/prompt_length_stats.py) for BIRD and SNAILS Native. The script measures schema text only.
+- [x] Add [schema token statistics](scripts/prompt_length_stats.py) for BIRD, SNAILS Native and Spider. Spider also has complete linker sequence measurements.
 - [x] Implement [SQL reference extraction](src/sqlagent/parse_sql.py) with SQLGlot and [tests](tests/test_parse_sql.py) for joins, aliases, nested queries, CTEs, wildcards, ambiguous columns and invalid inputs.
 
 [PR #3](https://github.com/LexieZhou/QueryPilot/pull/3) reported zero parse failures on 7,000 Spider train queries, with one unresolved example. BIRD train metadata left 352 of 9,428 examples with unresolved references. These checks measure parser coverage. No learned linker or SQL benchmark scores are available yet.
@@ -56,8 +56,11 @@ Keep the trained linker fixed when comparing SQL policies. The SQL generator and
 - [x] Build [reproducible train and validation splits](scripts/prepare_spider.py) from Spider `train_spider.json` only. Hold out about 10% of databases for validation. Reserve Spider dev for testing. Save the seed and database lists, and assert disjoint database IDs before creating variants.
 - [x] Write JSONL under `data/processed/` with `source`, `split`, `db_id`, `db_path`, `question`, `gold_sql` and `schema_links`. Keep a stable example ID across prompts, predictions and traces.
 - [x] Use `extract_links(gold_sql, schema)` to build targets. Group resolved columns by table, preserving original spelling. Keep a referenced table with an empty list for table-only links such as `COUNT(*)`. Log parse failures and unresolved references for review. Never turn an invented name into a positive label.
-- [ ] Add a separate annotation for columns used in join conditions so join-key recall can be measured. The current parser returns all referenced columns together.
-- [ ] Extend token statistics to Spider. Implement prompt formatting, JSON validation and a per-example evaluator. Run the zero-shot baseline, then train the first LoRA adapter.
+- [x] Annotate [join keys](src/sqlagent/parse_sql.py) separately from all referenced columns. The default split has 2,511 training and 254 validation examples with annotated keys.
+- [x] Implement [JSON validation and per-example scoring](src/sqlagent/evaluate.py) and a [batch evaluator](scripts/evaluate.py). Check perfect, malformed and missing-key predictions on Spider validation.
+- [x] Implement [linker prompt formatting](src/sqlagent/prompts.py) and completion-only labels. Check token boundaries against Qwen3's native template and measure untruncated Spider sequences.
+- [ ] Run S0 on Spider validation with the compact prompt and save raw predictions, metrics and token counts.
+- [ ] Train the S1 LoRA adapter and compare it with S0 on the same questions.
 
 For “Which customers have orders totaling more than $1,000?”, a target could be
 
@@ -79,7 +82,9 @@ The linker sees the question and schema only. At inference, validate its output 
 | S2 | Names and types | LoRA SFT | Optional |
 | S3 | Names and primary/foreign keys | LoRA SFT | Optional |
 
-These IDs refer to experiments. The existing `serialize_s1` fits S0/S1. The existing `serialize_s2` includes **both** types and keys. Add separate options before comparing S2 and S3 so each experiment changes one feature.
+The four experiments use the same compact layout. S2 enables `include_types` and S3 enables `include_keys`. The separate DDL serializer `serialize_s2` includes both types and keys and is only a reference for schema-length comparisons.
+
+Use [2,048 tokens](configs/sft/linker.yaml) for the shared training and validation sequence limit. With Qwen3-1.7B and seed 42, the longest S1 training sequence has 591 tokens. The longest validation sequence has 1,161 tokens. A 1,024-token cap would truncate 82 validation examples from `baseball_1`. Recheck lengths when changing prompts, targets or tokenizers.
 
 Report table and column precision, recall and F1, JSON validity, the fraction of predictions with unknown identifiers, and recall of gold join keys on queries with annotated keys. Count invalid outputs as failures. Measure schema compression as `1 - selected_schema_tokens / full_schema_tokens` with the same tokenizer and formatting. Report the table directory and other prompt overhead in actual SQL input tokens.
 

@@ -31,6 +31,41 @@ def test_alias_and_join():
     assert l.tables == {"Singer", "concert"}
     assert l.columns == {"Singer.Name", "Singer.singer_id", "concert.singer_id", "concert.year"}
     assert l.unresolved == set()
+    assert l.join_keys == {"Singer.singer_id", "concert.singer_id"}
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM singer JOIN concert USING (singer_id)",
+    "SELECT * FROM singer s, concert c WHERE c.singer_id = s.singer_id AND c.year > 2010",
+    "SELECT * FROM singer s LEFT JOIN concert c ON c.singer_id = s.singer_id AND c.year = 2010",
+    "WITH x AS (SELECT singer_id AS sid FROM concert) "
+    "SELECT s.name FROM singer s JOIN x ON s.singer_id = x.sid",
+    "SELECT name FROM singer s WHERE EXISTS "
+    "(SELECT 1 FROM concert c WHERE c.singer_id = s.singer_id)",
+])
+def test_join_keys_resolve_aliases_and_ignore_filters(sql):
+    result = links(sql)
+    assert result.join_keys == {"Singer.singer_id", "concert.singer_id"}
+    assert result.join_keys <= result.columns
+
+
+def test_composite_and_self_join_keys():
+    assert links("SELECT * FROM singer s JOIN concert c ON s.singer_id = c.singer_id "
+                 "AND s.name = c.name").join_keys == {
+        "Singer.singer_id", "concert.singer_id", "Singer.Name", "concert.name"
+    }
+    assert links("SELECT * FROM singer a JOIN singer b ON a.age < b.age").join_keys == {"Singer.Age"}
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM singer CROSS JOIN concert",
+    "SELECT * FROM singer s JOIN concert c ON c.singer_id = c.singer_id",
+    "SELECT * FROM singer s JOIN concert c ON s.fake = c.singer_id",
+    "SELECT * FROM singer s WHERE s.age > (SELECT MAX(year) FROM concert)",
+    "SELECT s.age = c.year FROM singer s CROSS JOIN concert c",
+])
+def test_non_join_comparisons_do_not_create_keys(sql):
+    assert links(sql).join_keys == set()
 
 
 def test_unqualified_columns_resolved_via_schema():

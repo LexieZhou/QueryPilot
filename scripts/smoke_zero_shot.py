@@ -1,7 +1,4 @@
-"""Phase 0 smoke test: zero-shot Qwen3 on a few BIRD dev questions, just to confirm the pipeline runs.
-
-The real serializer will live in src/serialize.py (phase 1) and real inference in src/infer.py (vLLM).
-"""
+"""Try the shared S0 linker prompt on a few BIRD dev questions."""
 import argparse
 import json
 import time
@@ -9,19 +6,8 @@ import time
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-SYSTEM = (
-    "You are a schema linker. Given a database schema and a question, output the tables "
-    "and columns the SQL query would reference, as JSON mapping table names to column lists, "
-    'e.g. {"table1": ["col1", "col2"], "table2": []}. Output only the JSON.'
-)
-
-
-def serialize_s1(db):
-    cols = {i: [] for i in range(len(db["table_names_original"]))}
-    for t, c in db["column_names_original"]:
-        if t >= 0:
-            cols[t].append(c)
-    return "\n".join(f"{name}({', '.join(cols[i])})" for i, name in enumerate(db["table_names_original"]))
+from sqlagent.prompts import linker_prompt_ids
+from sqlagent.schema import load_spider_tables
 
 
 def main():
@@ -36,17 +22,18 @@ def main():
     tok = AutoTokenizer.from_pretrained(args.model)
     model = AutoModelForCausalLM.from_pretrained(args.model, dtype=torch.bfloat16).to(device).eval()
 
-    dbs = {d["db_id"]: d for d in json.load(open(args.tables))}
-    for ex in json.load(open(args.questions))[: args.n]:
-        user = f"Schema:\n{serialize_s1(dbs[ex['db_id']])}\n\nQuestion: {ex['question']}"
-        msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
-        prompt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True, enable_thinking=False)
-        inputs = tok(prompt, return_tensors="pt").to(device)
+    dbs = load_spider_tables(args.tables)
+    with open(args.questions, encoding="utf-8") as f:
+        examples = json.load(f)
+    for ex in examples[: args.n]:
+        ids = linker_prompt_ids(tok, dbs[ex["db_id"]], ex["question"], "S0")
+        inputs = torch.tensor([ids], device=device)
         t0 = time.time()
-        out = model.generate(**inputs, max_new_tokens=128, do_sample=False)
-        text = tok.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True)
+        out = model.generate(input_ids=inputs, attention_mask=torch.ones_like(inputs),
+                             max_new_tokens=128, do_sample=False)
+        text = tok.decode(out[0, len(ids):], skip_special_tokens=True)
         print(f"--- [{ex['db_id']}] {ex['question']}")
-        print(f"prompt_tokens={inputs['input_ids'].shape[1]}  latency={time.time() - t0:.1f}s")
+        print(f"prompt_tokens={len(ids)}  latency={time.time() - t0:.1f}s")
         print("gold SQL:", ex["SQL"])
         print("model   :", text.strip())
 

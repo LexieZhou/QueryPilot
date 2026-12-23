@@ -1,0 +1,4 @@
+# S1 input settings. The limit covers the longest prepared train and validation sequences.
+model_name_or_path: Qwen/Qwen3-1.7B
+variant: S1
+max_seq_length: 2048

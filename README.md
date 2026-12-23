@@ -77,7 +77,46 @@ The command replaces these four files in `data/processed/`. Use `--output-dir` t
 | `spider_excluded.jsonl` | Entire examples with parse errors or unresolved references, including diagnostics |
 | `split_manifest.json` | Seed, validation fraction, database lists, input checksums, SQLGlot version and counts |
 
-For example, `SELECT COUNT(*) FROM farm` produces `{"farm": []}`. Keep `gold_sql` and `schema_links` out of model inputs when evaluating the linker.
+For example, `SELECT COUNT(*) FROM farm` produces `{"farm": []}`. Each row also has a separate `join_keys` mapping. The customer query above has `{"customers": ["id"], "orders": ["customer_id"]}` as its join keys. The parser follows comparisons across aliases in `ON` and `WHERE`, including `USING` after SQLGlot qualification. It skips single-table filters and derived keys it cannot trace through a direct projection. Keep `gold_sql`, `schema_links` and `join_keys` out of model inputs.
+
+### Measure linker prompts
+
+After preparing Spider, run the length check with the [S1 settings](configs/sft/linker.yaml). This needs the tokenizer and its chat template. It runs on CPU without model weights.
+
+```bash
+python scripts/prompt_length_stats.py --dataset spider --output-dir outputs/lengths-s1
+```
+
+The [prompt builder](src/sqlagent/prompts.py) uses Qwen3's native chat template with thinking disabled. S0 and S1 share an identical input containing the instructions, full compact schema and question. Use `--variant S2` to add column types or `--variant S3` to add primary and foreign keys. The schema-only DDL comparison includes both.
+
+The script saves `length_summary.json` and per-example lengths keyed by `example_id` for both splits. Prompt length includes the assistant prefix. The training sequence adds compact target JSON and one EOS token. Only these added tokens receive training loss.
+
+| Spider split | S1 sequences | Median tokens | P99 tokens | Maximum tokens |
+| --- | ---: | ---: | ---: | ---: |
+| Train | 6,290 | 227 | 562 | 591 |
+| Validation | 709 | 260 | 1,143 | 1,161 |
+
+These measurements use Qwen3-1.7B and split seed 42. A shared limit of 2,048 covers both splits. To run the native template test offline, set `QWEN_TOKENIZER` to a local tokenizer directory and run `python -m pytest tests/test_prompts.py`.
+
+### Score linker predictions
+
+Save one JSON object per line with the prepared example ID and the raw model response as a string. For example, a line in `outputs/s0/predictions.jsonl` could look like this.
+
+```json
+{"example_id": "spider:train_spider:16", "prediction": "{\"farm\": []}"}
+```
+
+```bash
+python scripts/evaluate.py --predictions outputs/s0/predictions.jsonl \
+    --output-dir outputs/s0 --tokenizer Qwen/Qwen3-0.6B
+```
+
+The [evaluator](src/sqlagent/evaluate.py) defaults to `data/processed/spider_val.jsonl`. Pass `--examples` for another split. It writes diagnostics and cleaned selections to `scores.jsonl` and aggregate metrics to `summary.json`.
+
+- Missing or malformed predictions score zero. Valid JSON must map unique table names to arrays of strings. Duplicate or unexpected example IDs stop the run.
+- Table and column precision, recall and F1 are averaged per question. Two empty sets match for a valid prediction. Columns are identified by table and name. Unknown identifiers reduce precision and are removed from the downstream selection. The hallucination rate is the fraction of all questions with at least one unknown identifier.
+- Join-key recall averages the fraction of gold key columns recovered per question, only for questions with annotated keys.
+- With `--tokenizer`, compression averages `1 - selected_tokens / full_tokens` per question using compact S1 schema text. Empty fallback selections save all schema tokens, so read this metric alongside validity and recall. Prompt overhead and the table directory are excluded. Omit the flag to score without Transformers.
 
 ## What we will measure
 
